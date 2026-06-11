@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>BharatExplorer | Smart Travel Journal</title>
+    <title>BharatExplorer | Enterprise Travel Journal</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
@@ -62,7 +62,7 @@
                     <input type="hidden" id="placeState">
 
                     <div>
-                        <label class="block text-[11px] font-semibold text-slate-600 uppercase mb-1">Upload Images (Multiple)</label>
+                        <label class="block text-[11px] font-semibold text-slate-600 uppercase mb-1">Upload Images (20+ Bulk Allowed)</label>
                         <input type="file" id="placeImagesInput" required multiple accept="image/*" class="w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 cursor-pointer">
                     </div>
 
@@ -87,12 +87,11 @@
     </main>
 
     <div id="authModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-[9999] hidden flex items-center justify-center p-4">
-        <div class="bg-white w-full max-w-sm rounded-2xl shadow-xl border border-slate-100 overflow-hidden transform transition-all animate-in fade-in zoom-in duration-200">
+        <div class="bg-white w-full max-w-sm rounded-2xl shadow-xl border border-slate-100 overflow-hidden">
             <div class="p-6 text-center">
                 <div class="w-12 h-12 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center mx-auto mb-3 text-xl">🔒</div>
                 <h3 class="text-lg font-bold text-slate-900">Admin Authentication</h3>
-                <p class="text-xs text-slate-500 mt-1">Please enter your access shield password key to unlock dashboard controls.</p>
-                
+                <p class="text-xs text-slate-500 mt-1">Enter password to unlock administrative dashboard systems.</p>
                 <input type="password" id="adminPasswordInput" placeholder="Enter Password" class="w-full mt-4 px-3 py-2 border border-slate-200 rounded-xl text-center text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 tracking-widest font-mono">
                 <p id="authErrorMsg" class="text-xs text-red-500 mt-1 hidden font-medium">❌ Incorrect access password!</p>
             </div>
@@ -108,7 +107,7 @@
             <div class="p-5 text-center">
                 <div class="w-12 h-12 bg-red-50 text-red-600 rounded-full flex items-center justify-center mx-auto mb-3 text-lg">🗑️</div>
                 <h3 class="text-base font-bold text-slate-900">Delete Trip Entry?</h3>
-                <p class="text-xs text-slate-500 mt-1">Are you sure? This action will completely erase this memory pinned to the database.</p>
+                <p class="text-xs text-slate-500 mt-1">Are you sure? This action completely erases this memory along with all its images.</p>
             </div>
             <div class="bg-slate-50 px-4 py-3 flex gap-2 border-t border-slate-100">
                 <button onclick="closeDeleteModal()" class="flex-1 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold py-2 rounded-lg border border-slate-200 transition">Cancel</button>
@@ -121,7 +120,7 @@
 
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-        import { getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
+        import { getFirestore, collection, addDoc, deleteDoc, doc, onSnapshot, getDocs } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyBoldHeOL6sGRyXLcxHNsqB0OJtV9k2s6A",
@@ -137,7 +136,7 @@
         const db = getFirestore(app);
 
         window.isAdmin = false;
-        const ADMIN_PASSWORD = "0456"; 
+        const ADMIN_PASSWORD = "admin"; 
         let tempMarker = null;
         let map, markerLayerGroup;
         let pendingDeleteId = null;
@@ -148,9 +147,20 @@
             L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { attribution: '&copy; OpenStreetMap' }).addTo(map);
             markerLayerGroup = L.layerGroup().addTo(map);
             
-            onSnapshot(collection(db, "trips"), (snapshot) => {
+            // Core snapshot list listener
+            onSnapshot(collection(db, "trips"), async (snapshot) => {
                 const trips = [];
-                snapshot.forEach(doc => trips.push({ id: doc.id, ...doc.data() }));
+                for (const document of snapshot.docs) {
+                    const tripData = document.data();
+                    const tripId = document.id;
+
+                    // Fetch image subcollection records independently to keep parent doc size at 0%
+                    const imagesSnapshot = await getDocs(collection(db, "trips", tripId, "images"));
+                    const images = [];
+                    imagesSnapshot.forEach(imgDoc => images.push(imgDoc.data().base64));
+
+                    trips.push({ id: tripId, images, ...tripData });
+                }
                 renderData(trips);
             });
         }
@@ -194,11 +204,30 @@
             } catch (e) { console.error(e); }
         }
 
-        const convertToBase64 = (file) => new Promise((resolve, reject) => {
+        const compressAndConvertToBase64 = (file) => new Promise((resolve) => {
             const reader = new FileReader();
             reader.readAsDataURL(file);
-            reader.onload = () => resolve(reader.result);
-            reader.onerror = (error) => reject(error);
+            reader.onload = (event) => {
+                const img = new Image();
+                img.src = event.target.result;
+                img.onload = () => {
+                    const canvas = document.createElement('canvas');
+                    const MAX_WIDTH = 800;
+                    let width = img.width;
+                    let height = img.height;
+
+                    if (width > MAX_WIDTH) {
+                        height = Math.round((height * MAX_WIDTH) / width);
+                        width = MAX_WIDTH;
+                    }
+                    canvas.width = width;
+                    canvas.height = height;
+
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, width, height);
+                    resolve(canvas.toDataURL('image/jpeg', 0.6));
+                };
+            };
         });
 
         function renderData(trips) {
@@ -216,6 +245,8 @@
                     trip.images.forEach((base64Str, idx) => {
                         imageElements += `<img src="${base64Str}" class="w-full h-36 object-cover ${idx === 0 ? '' : 'hidden'}" data-index="${idx}" id="img-${trip.id}">`;
                     });
+                } else {
+                    imageElements = `<div class="w-full h-36 bg-slate-200 flex items-center justify-center text-xs text-slate-400">No Images</div>`;
                 }
 
                 const popupContent = `
@@ -245,7 +276,7 @@
                 };
                 
                 card.innerHTML = `
-                    <img src="${trip.images ? trip.images[0] : ''}" class="w-14 h-14 rounded-lg object-cover bg-slate-200 flex-shrink-0">
+                    <img src="${trip.images && trip.images[0] ? trip.images[0] : ''}" class="w-14 h-14 rounded-lg object-cover bg-slate-200 flex-shrink-0">
                     <div class="flex-1 min-w-0">
                         <span class="text-[9px] font-medium text-slate-400 block">${trip.state}</span>
                         <h4 class="text-xs font-bold text-slate-800 truncate">${trip.name}</h4>
@@ -270,19 +301,16 @@
             imgs[nextIdx].classList.remove('hidden');
         }
 
-        // --- Custom Dialog Control Functions ---
         window.openAuthModal = function() {
             if (!window.isAdmin) {
                 document.getElementById('authModal').classList.remove('hidden');
                 document.getElementById('adminPasswordInput').focus();
             } else {
-                // Instantly log out if clicking button when admin mode is active
                 window.isAdmin = false;
                 document.getElementById('adminPanel').classList.add('hidden');
                 document.getElementById('modeBadge').innerText = "Viewer Mode";
                 document.getElementById('btnText').innerText = "Admin";
                 if(tempMarker) map.removeLayer(tempMarker);
-                // Simple state refresh
                 document.getElementById('placeName').value = '';
             }
         }
@@ -317,9 +345,14 @@
             pendingDeleteId = null;
         }
 
-        // Attaching click listener to custom delete card primary action button
         document.getElementById('confirmDeleteBtn').onclick = async function() {
             if (pendingDeleteId) {
+                // Delete all images inside the subcollection first
+                const subImages = await getDocs(collection(db, "trips", pendingDeleteId, "images"));
+                for (const imgDoc of subImages.docs) {
+                    await deleteDoc(doc(db, "trips", pendingDeleteId, "images", imgDoc.id));
+                }
+                // Delete master parent document
                 await deleteDoc(doc(db, "trips", pendingDeleteId));
                 closeDeleteModal();
             }
@@ -333,31 +366,37 @@
             const files = document.getElementById('placeImagesInput').files;
             
             submitBtn.disabled = true;
-            submitBtn.innerText = "⏳ Processing Memories...";
+            submitBtn.innerText = "⏳ Saving Bulk Memories...";
 
             try {
-                const base64ImagesArray = [];
-                for (let i = 0; i < files.length; i++) {
-                    const base64String = await convertToBase64(files[i]);
-                    base64ImagesArray.push(base64String);
-                }
-
+                // Step 1: Create master parent trip log entry doc (WITHOUT images array inside it)
                 const tripDoc = {
                     name: document.getElementById('placeName').value,
                     state: document.getElementById('placeState').value,
                     lat: parseFloat(document.getElementById('placeLat').value),
                     lng: parseFloat(document.getElementById('placeLng').value),
-                    images: base64ImagesArray,
                     desc: document.getElementById('placeDesc').value,
                     createdAt: Date.now()
                 };
 
-                await addDoc(collection(db, "trips"), tripDoc);
+                const masterTripRef = await addDoc(collection(db, "trips"), tripDoc);
+                const masterTripId = masterTripRef.id;
+
+                // Step 2: Loop through and upload each image as a separate document in the subcollection
+                for (let i = 0; i < files.length; i++) {
+                    const compressedString = await compressAndConvertToBase64(files[i]);
+                    await addDoc(collection(db, "trips", masterTripId, "images"), {
+                        base64: compressedString,
+                        uploadedAt: Date.now()
+                    });
+                }
+
                 if(tempMarker) map.removeLayer(tempMarker);
                 document.getElementById('locationForm').reset();
                 document.getElementById('geoStatus').innerText = 'Type name & click "Find Pin".';
             } catch (err) { 
                 console.error(err);
+                alert("Firestore Error: " + err.message);
             } finally { 
                 submitBtn.innerText = "Verify Location First"; 
             }
